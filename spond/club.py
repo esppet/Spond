@@ -54,11 +54,14 @@ class SpondClub(_SpondBase):
         access_token: str | None = None,
         refresh_token: str | None = None,
         two_factor_code: TwoFactorCodeProvider | None = None,
+        challenge_token: str | None = None,
+        challenge_phone: str | None = None,
+        challenge_channel: str = "sms",
     ) -> None:
         """Construct a Spond Club client.
 
         SMS two-factor authentication uses the same `login`, `login_2fa`,
-        and `resend_2fa` methods as `spond.spond.Spond`.
+        `resend_2fa`, and `resume_challenge` methods as `spond.spond.Spond`.
         `refresh_access_token` exchanges a stored refresh token.
 
         Parameters
@@ -77,6 +80,12 @@ class SpondClub(_SpondBase):
         two_factor_code : callable, optional
             Receives the `TwoFactorRequired` challenge and returns the SMS
             code. When omitted, `login()` raises `TwoFactorRequired`.
+        challenge_token : str, optional
+            Saved SMS challenge token. Pass `challenge_phone` as well.
+        challenge_phone : str, optional
+            Saved `phoneNumber` for that challenge.
+        challenge_channel : str, optional
+            Saved delivery channel. Defaults to ``"sms"``.
         """
         super().__init__(
             username,
@@ -85,6 +94,9 @@ class SpondClub(_SpondBase):
             access_token=access_token,
             refresh_token=refresh_token,
             two_factor_code=two_factor_code,
+            challenge_token=challenge_token,
+            challenge_phone=challenge_phone,
+            challenge_channel=challenge_channel,
         )
         self.transactions: list[JSONDict] | None = None
 

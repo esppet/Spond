@@ -33,7 +33,10 @@ class Spond(_SpondBase):
     (or, if `two_factor_code` was passed, submits the code it returns).
     Finish the login with `await login_2fa(code)`. Do not call `login()`
     again to obtain a new SMS — use `resend_2fa()`. Too many password
-    logins lock the account (`LoginAttemptsExceeded`). Accounts without
+    logins lock the account (`LoginAttemptsExceeded`). A challenge can be
+    continued in another process with `resume_challenge()` or the
+    `challenge_token` and `challenge_phone` constructor arguments, then
+    `login_2fa()`, without posting the password again. Accounts without
     SMS two-factor authentication are unchanged.
 
     Several `get_*` methods cache their last response on the instance
@@ -85,6 +88,9 @@ class Spond(_SpondBase):
         access_token: str | None = None,
         refresh_token: str | None = None,
         two_factor_code: TwoFactorCodeProvider | None = None,
+        challenge_token: str | None = None,
+        challenge_phone: str | None = None,
+        challenge_channel: str = "sms",
     ) -> None:
         """Construct a Spond client.
 
@@ -111,6 +117,13 @@ class Spond(_SpondBase):
             Receives the `TwoFactorRequired` challenge and returns the SMS
             code (sync or async). When omitted, `login()` raises
             `TwoFactorRequired`.
+        challenge_token : str, optional
+            Saved SMS challenge token (`TwoFactorRequired.as_dict()`).
+            Pass `challenge_phone` as well. Does not log in by itself.
+        challenge_phone : str, optional
+            Saved `phoneNumber` for that challenge.
+        challenge_channel : str, optional
+            Saved delivery channel. Defaults to ``"sms"``.
         """
         super().__init__(
             username,
@@ -119,6 +132,9 @@ class Spond(_SpondBase):
             access_token=access_token,
             refresh_token=refresh_token,
             two_factor_code=two_factor_code,
+            challenge_token=challenge_token,
+            challenge_phone=challenge_phone,
+            challenge_channel=challenge_channel,
         )
         self._chat_url = None
         self._auth = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -892,6 +893,157 @@ class TestSmsTwoFactor:
         assert s.token == ACCESS_TOKEN
         assert s._challenge_token is None
         mock_post.assert_called_once()
+
+
+class TestResumeChallenge:
+    """A challenge captured in one process can be verified in another."""
+
+    def test_as_dict_is_json_and_stays_out_of_the_message(self) -> None:
+        challenge = TwoFactorRequired(CHALLENGE_TOKEN, CHALLENGE_PHONE, "sms")
+        saved = json.loads(json.dumps(challenge.as_dict()))
+
+        assert saved == {
+            "token": CHALLENGE_TOKEN,
+            "phone_number": CHALLENGE_PHONE,
+            "channel": "sms",
+        }
+        assert CHALLENGE_TOKEN not in str(challenge)
+        assert CHALLENGE_PHONE not in str(challenge)
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_constructor_verifies_without_posting_the_password(
+        self, mock_post
+    ) -> None:
+        mock_post.return_value = _json_cm(LOGIN_SUCCESS)
+        s = Spond(
+            MOCK_USERNAME,
+            MOCK_PASSWORD,
+            challenge_token=CHALLENGE_TOKEN,
+            challenge_phone=CHALLENGE_PHONE,
+        )
+
+        with pytest.raises(TwoFactorRequired) as exc_info:
+            await s.login()
+        assert exc_info.value.channel == "sms"
+        assert exc_info.value.as_dict()["token"] == CHALLENGE_TOKEN
+        mock_post.assert_not_called()
+
+        await s.login_2fa("123456")
+
+        mock_post.assert_called_once_with(
+            f"{API}auth2/2fa/verify",
+            json={
+                "token": CHALLENGE_TOKEN,
+                "code": "123456",
+                "phoneNumber": CHALLENGE_PHONE,
+            },
+        )
+        assert s.token == ACCESS_TOKEN
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_resume_challenge_round_trip_skips_the_password_post(
+        self, mock_post
+    ) -> None:
+        mock_post.side_effect = [_json_cm(SMS_CHALLENGE), _json_cm(LOGIN_SUCCESS)]
+        first = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        with pytest.raises(TwoFactorRequired) as started:
+            await first.login()
+        saved = json.loads(json.dumps(started.value.as_dict()))
+
+        second = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        second.resume_challenge(**saved)
+        with pytest.raises(TwoFactorRequired) as resumed:
+            await second.login()
+        assert resumed.value.as_dict() == saved
+
+        await second.login_2fa("123456")
+
+        assert second.token == ACCESS_TOKEN
+        assert [call.args[0] for call in mock_post.call_args_list] == [
+            f"{API}auth2/login",
+            f"{API}auth2/2fa/verify",
+        ]
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_resume_challenge_replaces_a_previous_challenge(
+        self, mock_post
+    ) -> None:
+        mock_post.return_value = _json_cm(LOGIN_SUCCESS)
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.resume_challenge("OLD_CHALLENGE", "****11")
+        s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE)
+
+        await s.login_2fa("123456")
+
+        mock_post.assert_called_once_with(
+            f"{API}auth2/2fa/verify",
+            json={
+                "token": CHALLENGE_TOKEN,
+                "code": "123456",
+                "phoneNumber": CHALLENGE_PHONE,
+            },
+        )
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.get")
+    @patch("aiohttp.ClientSession.post")
+    async def test_preloaded_challenge_does_not_log_in_on_api_call(
+        self, mock_post, mock_get
+    ) -> None:
+        s = Spond(
+            MOCK_USERNAME,
+            MOCK_PASSWORD,
+            challenge_token=CHALLENGE_TOKEN,
+            challenge_phone=CHALLENGE_PHONE,
+            challenge_channel="sms",
+        )
+
+        with pytest.raises(TwoFactorRequired):
+            await s.get_event("ID1")
+
+        mock_post.assert_not_called()
+        mock_get.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_incomplete_challenge_is_rejected(self, mock_post) -> None:
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        with pytest.raises(ValueError):
+            s.resume_challenge("", CHALLENGE_PHONE)
+        with pytest.raises(ValueError):
+            s.resume_challenge(CHALLENGE_TOKEN, "   ")
+        with pytest.raises(ValueError):
+            s.resume_challenge(CHALLENGE_TOKEN, CHALLENGE_PHONE, channel="")
+        with pytest.raises(ValueError):
+            s.resume_challenge(None, CHALLENGE_PHONE)
+        with pytest.raises(ValueError):
+            Spond(MOCK_USERNAME, MOCK_PASSWORD, challenge_token=CHALLENGE_TOKEN)
+        with pytest.raises(ValueError):
+            Spond(MOCK_USERNAME, MOCK_PASSWORD, challenge_phone=CHALLENGE_PHONE)
+
+        mock_post.assert_not_called()
+        assert s._challenge_token is None
+
+    @pytest.mark.asyncio
+    @patch("aiohttp.ClientSession.post")
+    async def test_club_constructor_restores_challenge_without_login(
+        self, mock_post
+    ) -> None:
+        club = SpondClub(
+            MOCK_USERNAME,
+            MOCK_PASSWORD,
+            challenge_token=CHALLENGE_TOKEN,
+            challenge_phone=CHALLENGE_PHONE,
+        )
+
+        with pytest.raises(TwoFactorRequired) as exc_info:
+            await club.login()
+
+        assert exc_info.value.phone_number == CHALLENGE_PHONE
+        mock_post.assert_not_called()
 
 
 class TestLoginLockout:

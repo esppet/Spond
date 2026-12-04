@@ -57,6 +57,9 @@ class _SpondBase(ABC):
         access_token: str | None = None,
         refresh_token: str | None = None,
         two_factor_code: TwoFactorCodeProvider | None = None,
+        challenge_token: str | None = None,
+        challenge_phone: str | None = None,
+        challenge_channel: str = "sms",
     ) -> None:
         """Initialise credentials and open the aiohttp session.
 
@@ -82,7 +85,32 @@ class _SpondBase(ABC):
             verification is required. May be synchronous or async; return
             the SMS code. When omitted, `login()` raises `TwoFactorRequired`
             and leaves the session open for `login_2fa()`.
+        challenge_token : str, optional
+            SMS challenge token saved from `TwoFactorRequired.as_dict()`.
+            Requires `challenge_phone`. The password is not sent; call
+            `login_2fa()` with the SMS code.
+        challenge_phone : str, optional
+            `phoneNumber` from that same challenge. Requires
+            `challenge_token`.
+        challenge_channel : str, optional
+            Delivery channel for a restored challenge. Defaults to ``"sms"``.
+
+        Raises
+        ------
+        ValueError
+            Only one of `challenge_token` and `challenge_phone` was passed,
+            or a restored challenge value is blank.
         """
+        if (challenge_token is None) != (challenge_phone is None):
+            raise ValueError(
+                "challenge_token and challenge_phone must both be set "
+                "to resume an SMS challenge."
+            )
+        restored = None
+        if challenge_token is not None and challenge_phone is not None:
+            restored = _validated_challenge(
+                challenge_token, challenge_phone, challenge_channel
+            )
         self.username = username
         self.password = password
         self.api_url = api_url
@@ -96,6 +124,12 @@ class _SpondBase(ABC):
         self._challenge_phone: str | None = None
         self._challenge_channel: str | None = None
         self._login_lockout: LoginAttemptsExceeded | None = None
+        if restored is not None:
+            (
+                self._challenge_token,
+                self._challenge_phone,
+                self._challenge_channel,
+            ) = restored
 
     @property
     def auth_headers(self) -> dict:
@@ -151,8 +185,10 @@ class _SpondBase(ABC):
         submitted via `login_2fa()`. Otherwise `TwoFactorRequired` is raised.
 
         This method does not retry. A second call while a challenge is
-        pending, or after `outOfLoginAttempts`, raises again without
-        contacting the login endpoint.
+        pending (including one restored with `resume_challenge()` or the
+        `challenge_token` constructor argument), or after
+        `outOfLoginAttempts`, raises again without contacting the login
+        endpoint.
 
         Raises
         ------
@@ -180,8 +216,10 @@ class _SpondBase(ABC):
 
         Posts ``{"token", "code", "phoneNumber"}`` to ``auth2/2fa/verify``.
         `phoneNumber` is the value from the challenge, not a number supplied
-        by the caller. On success, stores the access token (and refresh
-        token, when returned) the same way `login()` does.
+        by the caller. The challenge may be the one `login()` just started
+        or one restored with `resume_challenge()` / `challenge_token`.
+        On success, stores the access token (and refresh token, when
+        returned) the same way `login()` does.
 
         A rejected code leaves the challenge in place. Call `login_2fa()`
         again, or `resend_2fa()` for a new SMS. Do not call `login()` to
@@ -213,7 +251,8 @@ class _SpondBase(ABC):
             )
         if not self._challenge_token or not self._challenge_phone:
             raise AuthenticationError(
-                "No SMS verification in progress. Call login() before login_2fa()."
+                "No SMS verification in progress. Call login(), or restore a "
+                "saved challenge with resume_challenge(), before login_2fa()."
             )
 
         url = f"{self.api_url}auth2/2fa/verify"
@@ -246,7 +285,8 @@ class _SpondBase(ABC):
         self._raise_if_login_blocked()
         if not self._challenge_token:
             raise AuthenticationError(
-                "No SMS verification in progress. Call login() before resend_2fa()."
+                "No SMS verification in progress. Call login(), or restore a "
+                "saved challenge with resume_challenge(), before resend_2fa()."
             )
 
         url = f"{self.api_url}auth2/2fa/resend"
@@ -283,6 +323,37 @@ class _SpondBase(ABC):
         url = f"{self.api_url}auth2/login/refresh"
         result = await self._post_json(url, {"value": self.refresh_token})
         await self._accept_auth_result(result, complete_challenge=False)
+
+    def resume_challenge(
+        self, token: str, phone_number: str, channel: str = "sms"
+    ) -> None:
+        """Store an SMS challenge captured on another client or process.
+
+        Does not contact Spond, so the password is not sent and no new SMS
+        is triggered. Continue with `await login_2fa(code)`.
+
+        The arguments match `TwoFactorRequired.as_dict()`, so a saved
+        challenge can be restored with `resume_challenge(**saved)`.
+
+        Parameters
+        ----------
+        token : str
+            Challenge token from the login response or from `as_dict()`.
+        phone_number : str
+            `phoneNumber` from that challenge (often masked).
+        channel : str, optional
+            Delivery channel. Defaults to ``"sms"``.
+
+        Raises
+        ------
+        ValueError
+            `token`, `phone_number`, or `channel` is missing or blank.
+        """
+        (
+            self._challenge_token,
+            self._challenge_phone,
+            self._challenge_channel,
+        ) = _validated_challenge(token, phone_number, channel)
 
     async def _finish_pending_challenge(self, pending: TwoFactorRequired) -> None:
         """Complete or re-raise a challenge without posting the password."""
@@ -418,6 +489,23 @@ class _SpondBase(ABC):
         if token is not None:
             return token
         raise AuthenticationError(f"Login failed. {_diagnostic_text(login_result)}")
+
+
+def _validated_challenge(
+    token: str, phone_number: str, channel: str
+) -> tuple[str, str, str]:
+    """Return a challenge triple, or raise ValueError if a part is unusable.
+
+    Values are kept as given when they contain non-whitespace characters.
+    They are not stripped, so a token is passed back to Spond unchanged.
+    """
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("challenge token must be a non-empty string.")
+    if not isinstance(phone_number, str) or not phone_number.strip():
+        raise ValueError("challenge phone_number must be a non-empty string.")
+    if not isinstance(channel, str) or not channel.strip():
+        raise ValueError("challenge channel must be a non-empty string.")
+    return token, phone_number, channel
 
 
 def _access_token_from(login_result: dict) -> str | None:

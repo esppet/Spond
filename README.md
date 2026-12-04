@@ -113,6 +113,47 @@ s = spond.Spond(
 await s.refresh_access_token()
 ```
 
+The challenge can be finished in another process. `TwoFactorRequired.as_dict()`
+is JSON-serialisable (`token`, `phone_number`, `channel`). Restoring it does
+not post the password and does not send another SMS:
+
+```python
+import json
+
+from spond import TwoFactorRequired, spond
+
+async def start():
+    s = spond.Spond(username="me@example.invalid", password="secret")
+    try:
+        await s.login()
+    except TwoFactorRequired as challenge:
+        return json.dumps(challenge.as_dict())
+    finally:
+        await s.clientsession.close()
+
+async def finish(saved_json, code):
+    restored = json.loads(saved_json)
+    s = spond.Spond(username="me@example.invalid", password="secret")
+    try:
+        s.resume_challenge(**restored)
+        await s.login_2fa(code)
+    finally:
+        await s.clientsession.close()
+```
+
+The same fields can be passed to the constructor instead of `resume_challenge`:
+
+```python
+s = spond.Spond(
+    username="me@example.invalid",
+    password="secret",
+    challenge_token=restored["token"],
+    challenge_phone=restored["phone_number"],
+    challenge_channel=restored["channel"],
+)
+await s.login_2fa(code)
+```
+
 See `examples/login_2fa.py`.
 
 ## Key methods
@@ -171,7 +212,7 @@ Generates a csv-file for transactions / payments appeared in [Spond Club](https:
 Demonstrates most `get...()` methods.
 
 ### login_2fa.py
-Prompts for an SMS code when the account uses SMS two-factor authentication, then lists groups. Accounts without it log in as before.
+Starts an SMS challenge, then verifies the code on a new client (the two-process flow). Accounts without SMS two-factor authentication log in on the first step.
 
 ## AsyncIO
 [Asyncio](https://docs.python.org/3/library/asyncio.html) might seem intimidating in the beginning, but for basic stuff, it is quite easy to follow the examples above, and just remeber to prefix functions that use the API with `async def ...` and to `await` all API-calls and all calls to said functions.

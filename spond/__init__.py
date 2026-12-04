@@ -56,6 +56,11 @@ class TwoFactorRequired(AuthenticationError):
     They are omitted from the exception message so a log of the message
     does not record them.
 
+    `as_dict()` returns the same fields as a JSON-serialisable dict. Pass
+    that dict to `resume_challenge()` on a new client, or to the
+    `challenge_token` / `challenge_phone` / `challenge_channel` constructor
+    arguments, then `login_2fa(code)`. Neither path posts the password again.
+
     Attributes
     ----------
     token : str
@@ -77,6 +82,25 @@ class TwoFactorRequired(AuthenticationError):
             "SMS verification required. Submit the code with login_2fa(). "
             "Do not call login() again; that sends a new SMS."
         )
+
+    def as_dict(self) -> dict[str, str]:
+        """Return the challenge as a JSON-serialisable dict.
+
+        Keys are ``token``, ``phone_number``, and ``channel``, matching
+        `resume_challenge()`. The dict contains the challenge token, so
+        store it as a secret. The exception message does not include it.
+
+        Returns
+        -------
+        dict[str, str]
+            A new dict. Safe to pass to `json.dumps` and, later,
+            `resume_challenge(**saved)`.
+        """
+        return {
+            "token": self.token,
+            "phone_number": self.phone_number,
+            "channel": self.channel,
+        }
 
 
 class LoginAttemptsExceeded(AuthenticationError):
