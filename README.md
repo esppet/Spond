@@ -42,6 +42,79 @@ asyncio.run(main())
 
 ```
 
+### SMS two-factor authentication
+
+Spond's second factor is an SMS code, not an authenticator-app (TOTP) code.
+Accounts without it are unchanged: the password login returns an access token.
+Accounts with it answer `POST auth2/login` with a challenge instead of an
+`accessToken`:
+
+```json
+{"token": "<challenge>", "phoneNumber": "<number>", "channel": "sms"}
+```
+
+`login()` raises `TwoFactorRequired` and leaves the HTTP session open. Submit
+the code with `login_2fa()`; that posts `{"token", "code", "phoneNumber"}` to
+`auth2/2fa/verify` and then continues as a normal login. Catch
+`TwoFactorRequired` before `AuthenticationError` — it is a subclass.
+
+Do not call `login()` again to get another code. Spond starts a new challenge
+and sends a new SMS on every password login, and enough attempts lock the
+account (`errorKey` `outOfLoginAttempts`, code 1002), raised as
+`LoginAttemptsExceeded`. Ask for another SMS with `resend_2fa()`, which posts
+the current challenge token to `auth2/2fa/resend`.
+
+```python
+import asyncio
+
+from spond import LoginAttemptsExceeded, TwoFactorRequired, spond
+
+async def main():
+    s = spond.Spond(username="me@example.invalid", password="secret")
+    try:
+        try:
+            groups = await s.get_groups()
+        except TwoFactorRequired as challenge:
+            print(f"Code sent by {challenge.channel} to {challenge.phone_number}")
+            await s.login_2fa(input("SMS code: "))
+            groups = await s.get_groups()
+        print(groups)
+    except LoginAttemptsExceeded:
+        print("Account is locked; wait before trying again.")
+    finally:
+        await s.clientsession.close()
+
+asyncio.run(main())
+```
+
+To supply the code without catching the exception, pass `two_factor_code`.
+It is called with the `TwoFactorRequired` instance and may be a coroutine:
+
+```python
+async def prompt(challenge):
+    print(f"Code sent to {challenge.phone_number}")
+    return input("SMS code: ")
+
+s = spond.Spond(username=username, password=password, two_factor_code=prompt)
+```
+
+A successful login stores `s.token` and, when Spond returns one,
+`s.refresh_token`. Pass them back in later to skip both the password login
+and the SMS. `refresh_access_token()` posts `{"value": <refresh token>}` to
+`auth2/login/refresh` and does not fall back to the password login.
+
+```python
+s = spond.Spond(
+    username="me@example.invalid",
+    password="secret",
+    access_token=saved_access_token,
+    refresh_token=saved_refresh_token,
+)
+await s.refresh_access_token()
+```
+
+See `examples/login_2fa.py`.
+
 ## Key methods
 
 ### get_groups()
@@ -96,6 +169,9 @@ Generates a csv-file for transactions / payments appeared in [Spond Club](https:
 
 ### manual_test_functions.py
 Demonstrates most `get...()` methods.
+
+### login_2fa.py
+Prompts for an SMS code when the account uses SMS two-factor authentication, then lists groups. Accounts without it log in as before.
 
 ## AsyncIO
 [Asyncio](https://docs.python.org/3/library/asyncio.html) might seem intimidating in the beginning, but for basic stuff, it is quite easy to follow the examples above, and just remeber to prefix functions that use the API with `async def ...` and to `await` all API-calls and all calls to said functions.

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, ClassVar
 from .base import _SpondBase
 
 if TYPE_CHECKING:
+    from spond import TwoFactorCodeProvider
+
     from . import JSONDict
 
 
@@ -44,8 +46,20 @@ class SpondClub(_SpondBase):
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/club/v1/"
 
-    def __init__(self, username: str, password: str) -> None:
+    def __init__(
+        self,
+        username: str,
+        password: str,
+        *,
+        access_token: str | None = None,
+        refresh_token: str | None = None,
+        two_factor_code: TwoFactorCodeProvider | None = None,
+    ) -> None:
         """Construct a Spond Club client.
+
+        SMS two-factor authentication uses the same `login`, `login_2fa`,
+        and `resend_2fa` methods as `spond.spond.Spond`.
+        `refresh_access_token` exchanges a stored refresh token.
 
         Parameters
         ----------
@@ -55,8 +69,23 @@ class SpondClub(_SpondBase):
             for the API calls to return data.
         password : str
             Spond account password.
+        access_token : str, optional
+            Bearer token saved from an earlier login. Authenticated calls
+            then skip `login()` until `self.token` is cleared.
+        refresh_token : str, optional
+            Refresh token for `refresh_access_token()`.
+        two_factor_code : callable, optional
+            Receives the `TwoFactorRequired` challenge and returns the SMS
+            code. When omitted, `login()` raises `TwoFactorRequired`.
         """
-        super().__init__(username, password, self._API_BASE_URL)
+        super().__init__(
+            username,
+            password,
+            self._API_BASE_URL,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            two_factor_code=two_factor_code,
+        )
         self.transactions: list[JSONDict] | None = None
 
     @_SpondBase.require_authentication
