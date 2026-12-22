@@ -19,11 +19,11 @@ if TYPE_CHECKING:
 class SpondClub(_SpondBase):
     """Async client for the Spond Club finance API.
 
-    Authentication is shared with the consumer API — the same email/password
-    credentials work, but the user must belong to at least one Spond Club
-    organisation and the `club_id` passed to each method must be one they
-    have access to. The `club_id` here is distinct from the consumer-API
-    `groupId`.
+    Uses the same email/password credentials as the consumer API, but logs
+    in separately: a consumer-API token is not accepted here. The user must
+    belong to at least one Spond Club organisation and the `club_id` passed
+    to each method must be one they have access to. The `club_id` here is
+    distinct from the consumer-API `groupId`.
 
     Example
     -------
@@ -31,7 +31,7 @@ class SpondClub(_SpondBase):
     import asyncio
     from spond import club
 
-    async def main():
+    async def main() -> None:
         sc = club.SpondClub(username="me@example.invalid", password="secret")
         txs = await sc.get_transactions(club_id="ABCD1234...", max_items=50)
         for t in txs:
@@ -43,8 +43,14 @@ class SpondClub(_SpondBase):
     """
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/club/v1/"
+    # The club API did not move to `auth2/login` with the core API.
+    _LOGIN_PATH: ClassVar[str] = "login"
+    # It is not known whether the club API has endpoints for SMS codes.
+    _SUPPORTS_SMS_2FA: ClassVar[bool] = False
 
-    def __init__(self, username: str, password: str) -> None:
+    def __init__(
+        self, username: str, password: str, *, access_token: str | None = None
+    ) -> None:
         """Construct a Spond Club client.
 
         Parameters
@@ -54,10 +60,25 @@ class SpondClub(_SpondBase):
             account must have access to at least one Spond Club organisation
             for the API calls to return data.
         password : str
-            Spond account password.
+            Spond account password. Accounts with SMS two-factor
+            authentication are not supported.
+        access_token : str, optional
+            Club API token saved from an earlier login. Authenticated calls
+            then skip `login()` until `self.token` is cleared.
         """
-        super().__init__(username, password, self._API_BASE_URL)
+        super().__init__(
+            username, password, self._API_BASE_URL, access_token=access_token
+        )
         self.transactions: list[JSONDict] | None = None
+
+    @staticmethod
+    def _access_token_from(login_result: dict) -> str | None:
+        """Return the token from a club `/login` response, shaped
+        `{"loginToken": "<token>"}`, or None when it has none."""
+        token = login_result.get("loginToken")
+        if isinstance(token, str) and token:
+            return token
+        return None
 
     @_SpondBase.require_authentication
     async def get_transactions(
